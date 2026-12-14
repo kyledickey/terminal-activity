@@ -23,6 +23,7 @@ struct ProcessRate {
   double ipc = 0;                    // instructions per cycle over the interval; 0 when idle
   uint64_t resident = 0, footprint = 0;  // bytes now
   double disk_read = 0, disk_write = 0;  // bytes a second
+  bool has_disk = !linux_host;
   bool has_net = false;
   double net_in = 0, net_out = 0;    // bytes a second
   int sockets = 0;

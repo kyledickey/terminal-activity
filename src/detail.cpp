@@ -52,7 +52,10 @@ Node detail_view(Ui& ui, const Rates& r, DashState& st) {
   } else if (st.detail == Detail::Memory) {
     title = "MEMORY";
     const auto& m = r.memory;
-    body.push_back(stats(ui, "BREAKDOWN", {"App " + size_text(m.app, 1024) + "  ·  wired " + size_text(m.wired, 1024),
+    if (linux_host) body.push_back(stats(ui, "BREAKDOWN", {
+      "Used " + size_text(m.used, 1024) + "  ·  available " + size_text(m.total - m.used, 1024),
+      "Free " + size_text(m.free, 1024) + "  ·  swap " + size_text(m.swap_used, 1024) + " of " + size_text(m.swap_total, 1024)}));
+    else body.push_back(stats(ui, "BREAKDOWN", {"App " + size_text(m.app, 1024) + "  ·  wired " + size_text(m.wired, 1024),
       "Compressed " + size_text(m.compressed, 1024) + "  ·  cached " + size_text(m.cached, 1024),
       "Free " + size_text(m.free, 1024) + "  ·  swap " + size_text(m.swap_used, 1024)}));
     body.push_back(chart(ui, "PAGE-INS / SECOND", r.pagein_hist, pal.coral, span(r, r.pagein_hist.size())).grow());
@@ -70,6 +73,11 @@ Node detail_view(Ui& ui, const Rates& r, DashState& st) {
     for (const auto& i : r.interfaces) interfaces.push_back(i.name + "  ↓ " + size_text(i.in) + "/s  ↑ " + size_text(i.out) + "/s");
     if (interfaces.empty()) interfaces.push_back("No active interface traffic");
     body.push_back(stats(ui, "INTERFACES", interfaces));
+  } else if (st.detail == Detail::Cycles && linux_host) {
+    title = "PAGING";
+    body.push_back(stats(ui, "CURRENT", {count_text(r.pageins) + " page-ins/s  ·  " +
+      count_text(r.pageouts) + " page-outs/s  ·  " + count_text(r.faults) + " faults/s"}));
+    body.push_back(chart(ui, "PAGE-INS / SECOND", r.pagein_hist, pal.coral, span(r, r.pagein_hist.size())).grow());
   } else if (st.detail == Detail::Cycles) {
     title = "CPU CYCLES";
     body.push_back(stats(ui, "CURRENT", {count_text(r.cycles) + " cycles/s  ·  IPC " + printf_text("%.2f", r.ipc), "Summed from readable process counters"}));
@@ -83,7 +91,7 @@ Node detail_view(Ui& ui, const Rates& r, DashState& st) {
       const auto& p = *it;
       body.push_back(stats(ui, p.name + "  ·  PID " + std::to_string(p.pid), {
         p.counters ? "CPU " + printf_text("%.1f%%", p.cpu) + "  ·  memory " + size_text(p.footprint, 1024) : "CPU and memory unavailable",
-        p.counters ? "Disk read " + size_text(p.disk_read) + "/s  ·  write " + size_text(p.disk_write) + "/s" : "Disk unavailable",
+        p.has_disk ? "Disk read " + size_text(p.disk_read) + "/s  ·  write " + size_text(p.disk_write) + "/s" : "Disk unavailable",
         p.has_net ? "Network ↓ " + size_text(p.net_in) + "/s  ↑ " + size_text(p.net_out) + "/s" : "Per-process network unavailable"}));
       const auto h = r.process_history.find(p.pid);
       if (h != r.process_history.end()) {
@@ -101,7 +109,7 @@ Node detail_view(Ui& ui, const Rates& r, DashState& st) {
       body.push_back(stats(ui, "RELATED PROCESSES", relatives));
       std::vector<std::string> connections;
       for (const auto& c : r.connections) if (c.pid == p.pid && !c.remote.empty() && connections.size() < 4) connections.push_back(c.local + " → " + c.remote);
-      if (connections.empty()) connections.push_back(r.network_enabled ? "No visible remote connections" : "Connections disabled");
+      if (connections.empty()) connections.push_back(linux_host ? "Connections unavailable" : r.network_enabled ? "No visible remote connections" : "Connections disabled");
       body.push_back(stats(ui, "CONNECTIONS", connections));
     }
   } else {

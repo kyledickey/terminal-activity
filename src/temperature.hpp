@@ -7,6 +7,7 @@
 namespace terminal_activity {
 struct Temperatures {
   std::optional<double> cpu_c, gpu_c;
+  std::optional<double> amd_c = {};  // second GPU on hybrid NVIDIA/AMD machines
 };
 // Returns a mean of readable core/die sensors. Missing sensors stay unavailable.
 Temperatures read_temperatures();

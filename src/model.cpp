@@ -105,6 +105,7 @@ Rates Monitor::update(Snapshot s) {
     pr.resident = p.resident;
     pr.footprint = p.footprint;
     pr.sockets = p.sockets;
+    pr.has_disk = p.has_disk && p.counters;
     pr.has_net = p.has_net;
     if (dt > 0) {
       if (auto it = before.find(p.pid); it != before.end()) {
@@ -116,8 +117,10 @@ Rates Monitor::update(Snapshot s) {
         pr.cycles = dcycles / dt;
         pr.instructions = dinstr / dt;
         pr.ipc = dcycles > 0 ? dinstr / dcycles : 0;
-        pr.disk_read = moved(p.disk_read, q.disk_read) / dt;
-        pr.disk_write = moved(p.disk_written, q.disk_written) / dt;
+        if (pr.has_disk && q.has_disk) {
+          pr.disk_read = moved(p.disk_read, q.disk_read) / dt;
+          pr.disk_write = moved(p.disk_written, q.disk_written) / dt;
+        }
         if (p.has_net && q.has_net) {
           pr.net_in = moved(p.net_in, q.net_in) / dt;
           pr.net_out = moved(p.net_out, q.net_out) / dt;

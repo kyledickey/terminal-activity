@@ -1,5 +1,6 @@
 // terminal_activity's rate maths, checked with readings made up here, and a check that the real readings
-// on this Mac look sane. Nothing here draws or needs a terminal.
+// on this machine look sane. Nothing here draws or needs a terminal.
+#include <unistd.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -39,6 +40,7 @@ static Process process(int pid, uint64_t cpu_ns, uint64_t cycles, uint64_t instr
   p.pid = pid;
   p.name = "proc" + std::to_string(pid);
   p.counters = true;
+  p.has_disk = true;
   p.cpu_ns = cpu_ns;
   p.cycles = cycles;
   p.instructions = instructions;
@@ -141,11 +143,27 @@ static void real_readings() {
   CHECK(s.memory.total > 0);
   CHECK(s.memory.used > 0 && s.memory.used <= s.memory.total);
   CHECK(s.processes.size() > 1);
+#ifdef __APPLE__
   CHECK(!s.interfaces.empty());
   bool counted = false;
   for (const Process& p : s.processes) counted = counted || (p.counters && p.cycles > 0);
   CHECK(counted);  // the CPU's cycle counter is readable without root
 
+#else
+  CHECK(s.logical_cpus == static_cast<int>(s.cores.size()));
+  CHECK(s.uptime_s > 0 && s.boot_time > 0);
+  CHECK(s.memory.used + s.memory.cached + s.memory.free == s.memory.total);
+  CHECK(s.memory.swap_used <= s.memory.swap_total);
+  for (const auto& iface : s.interfaces) CHECK(iface.name != "lo");
+  const auto self = std::find_if(s.processes.begin(), s.processes.end(), [](const Process& p) { return p.pid == getpid(); });
+  CHECK(self != s.processes.end());
+  if (self != s.processes.end()) {
+    CHECK(self->ppid == getppid());
+    CHECK(self->started > 0 && self->resident > 0);
+    CHECK(self->name == "terminal_activity_test");
+  }
+  CHECK(std::any_of(s.processes.begin(), s.processes.end(), [](const Process& p) { return p.counters && p.cpu_ns > 0; }));
+#endif
   Monitor m;
   m.update(s);
   const Snapshot later = sample(false);
@@ -179,6 +197,8 @@ static Rates busy_rates() {
   second.name = "Safari (GPU)";
   rex.name = "rex";
   a.processes = b.processes = {safari, second, rex};
+  b.processes.front().cycles = 100;
+  b.processes.front().instructions = 150;
   Connection c;
   c.pid = 42;
   c.process = "Safari";

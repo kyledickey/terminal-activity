@@ -1,4 +1,4 @@
-// What this Mac is doing, read from the kernel and from nettop. Nothing here needs root.
+// What this machine is doing, read from the kernel and from nettop. Nothing here needs root.
 //
 // Almost everything is a running total since boot (or since a process started). Only memory
 // in use and the list of connections are snapshots. model.hpp turns two readings into rates.
@@ -10,6 +10,12 @@
 
 namespace terminal_activity {
 
+#ifdef __APPLE__
+inline constexpr bool linux_host = false;
+#else
+inline constexpr bool linux_host = true;
+#endif
+
 struct Core {
   // Ticks since boot. They're 32-bit, so take differences as uint32_t.
   uint32_t user = 0, system = 0, idle = 0, nice = 0;
@@ -17,7 +23,7 @@ struct Core {
 
 struct Memory {
   uint64_t total = 0;                        // bytes of RAM
-  uint64_t used = 0;                         // app + wired + compressed, as Activity Monitor counts it
+  uint64_t used = 0;                         // Linux total minus available, or macOS app + wired + compressed
   uint64_t app = 0, wired = 0, compressed = 0, cached = 0, free = 0;  // bytes
   uint64_t swap_used = 0, swap_total = 0;    // bytes
   uint64_t pageins = 0, pageouts = 0, faults = 0;  // running totals, in pages
@@ -38,6 +44,7 @@ struct Process {
   uint64_t cycles = 0, instructions = 0;     // running totals, from the CPU's counters
   uint64_t resident = 0, footprint = 0;      // bytes now
   uint64_t disk_read = 0, disk_written = 0;  // running totals
+  bool has_disk = !linux_host;
   bool has_net = false;                      // nettop reported it
   uint64_t net_in = 0, net_out = 0;          // running totals, from nettop
   int sockets = 0;                           // TCP and UDP sockets it has open
@@ -63,7 +70,7 @@ struct Snapshot {
   std::vector<Connection> connections;
   double load1 = 0;
   uint64_t uptime_s = 0;
-  uint64_t boot_time = 0;  // seconds since 1970, when the Mac booted
+  uint64_t boot_time = 0;  // seconds since 1970, when the machine booted
   bool nettop = false;     // whether per-process network counters were read
   bool network_enabled = true;
 };

@@ -1,7 +1,7 @@
 <div align="center">
 
 # Terminal Activity
-### A live, chip-inspired activity monitor for macOS terminals. Explore CPU cores, memory, network, CPU cycles and processes, or switch to an animated wall that responds to your Mac.
+### A live, chip-inspired activity monitor for macOS and Linux terminals. Explore CPU cores, memory, network, CPU cycles and processes, or switch to an animated wall that responds to your system.
 
 [![CI](https://github.com/govijr/fix-storage/actions/workflows/ci.yml/badge.svg)](https://github.com/govijr/fix-storage/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/govijr/fix-storage?color=4ade80)](https://github.com/govijr/fix-storage/releases)
@@ -15,9 +15,11 @@
 
 ## Install
 
-Requires macOS and the Xcode Command Line Tools.
+Linux requires a C++20 compiler, CMake, pkg-config, Pango/Cairo and zlib. On CachyOS or Arch, install them with `sudo pacman -S --needed base-devel cmake pango cairo zlib`.
 
-### Homebrew
+macOS requires the Xcode Command Line Tools.
+
+### Homebrew (macOS)
 
 ```sh
 brew tap govijr/tap
@@ -28,10 +30,10 @@ The formula builds terminal-activity from source. To update it later, run `brew 
 
 ### Install script
 
-The installer downloads the source, builds for your Mac, and installs `terminal-activity` in `~/.local/bin`:
+The installer downloads the source, builds for your system, and installs `terminal-activity` in `~/.local/bin`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/govijr/terminal-activity/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/kyledickey/terminal-activity/linux-support/install.sh | sh
 ```
 
 If the command isn't found after installation, add `~/.local/bin` to your shell's `PATH`. To install elsewhere, download the script and set `TERMINAL_ACTIVITY_INSTALL_DIR` before running it.
@@ -47,9 +49,13 @@ terminal-activity --view wall
 terminal-activity --help
 ```
 
-CPU and GPU temperatures are averaged from readable hardware sensors and shown in Celsius. Sensors vary across Mac models; `—` means no supported reading is available. Temperature data uses an undocumented, read-only AppleSMC interface, which may change in future macOS versions.
+CPU and GPU temperatures are averaged from readable hardware sensors and shown in Celsius. Sensors vary by machine; `—` means no supported reading is available. On macOS, temperature data uses an undocumented, read-only AppleSMC interface, which may change in future macOS versions.
 
-The live interface requires a terminal with the Kitty graphics protocol, such as Rex, Ghostty, Kitty or WezTerm. It reads local macOS system information and does not need root. `--dump` and `--shot` don't require a graphics-capable terminal.
+Linux reads procfs and hwmon without root. CPU sensors use k10temp, zenpower or coretemp. AMD graphics use amdgpu and NVIDIA graphics use `nvidia-smi` when installed. Both appear on hybrid systems. Used memory is total minus available. Process memory is RSS and disk rates sum readable process I/O counters. Network totals include all up interfaces except loopback, so bridges and virtual interfaces may count the same traffic twice.
+
+Linux shows paging in place of hardware cycles and IPC. Per-process network rates and connection lists are unavailable. The `--no-network` option leaves interface totals enabled on both platforms.
+
+The live interface requires a terminal with the Kitty graphics protocol, such as Rex, Ghostty, Kitty or WezTerm. It reads local system information and does not need root. `--dump` and `--shot` don't require a graphics-capable terminal.
 
 Click a card or press **1–4** to inspect it. Use **←/→** to change CPU core, **Enter** on a process for details, **/** to filter, **e** for activity events, and **s** to change sort. **w** switches to the animated wall; **f** changes its focus and **l** toggles the legend. Space pauses and **q** quits.
 

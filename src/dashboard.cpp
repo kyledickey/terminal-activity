@@ -64,9 +64,9 @@ Node area_plot(std::vector<float> a, Color ca, std::vector<float> b, Color cb) {
 
 Node header(Ui& ui, const Rates& r, bool paused) {
   const Theme& t = ui.theme;
-  const std::string machine = r.cpu_model.empty() ? "This Mac" : r.cpu_model;
-  const std::string facts = machine + "  ·  " + std::to_string(r.logical_cpus) + " cores  ·  " +
-                            size_text(static_cast<double>(r.memory.total), 1024) + " memory  ·  up " +
+  const std::string machine = r.cpu_model.empty() ? "This machine" : r.cpu_model;
+  const std::string facts = machine + "  ·  " + std::to_string(r.logical_cpus) + " logical CPUs  ·  " +
+                            size_text(static_cast<double>(r.memory.total), 1024) + " RAM  ·  up " +
                             uptime_text(r.uptime_s);
   const std::string state = paused ? "paused" : r.interval > 0 ? "live" : "measuring";
   return row({text("terminal-activity", t.strong, true).scale(1.4f), text(facts, t.muted).clip().grow(),
@@ -84,6 +84,10 @@ Node temperatures(Ui& ui, const Rates& r) {
     return row({text(name, ui.theme.muted, true),
                 text(shown, value ? color : ui.theme.faint, true).scale(2.0f)}).gap(ui.ch).center().grow();
   };
+  if (r.temperatures.amd_c)
+    return row({reading("CPU", r.temperatures.cpu_c, pal.coral),
+                reading("NVIDIA", r.temperatures.gpu_c, pal.cyan),
+                reading("AMD", r.temperatures.amd_c, pal.cyan)}).gap(ui.ch).center();
   return row({reading("CPU", r.temperatures.cpu_c, pal.coral),
               reading("GPU", r.temperatures.gpu_c, pal.cyan),
               text("TEMP", ui.theme.faint).clip()}).gap(ui.ch * 2).center();
@@ -103,7 +107,7 @@ Node cpu_panel(Ui& ui, const Rates& r) {
   const int columns = static_cast<int>(std::clamp<size_t>((r.cores.size() + 1) / 2, 1, 14));
   return panel(ui, "CPU  " + percent_text(r.cpu),
                col({chip_grid(std::move(chips), columns, ui.lh * 2.2f).grow(),
-                    text(std::to_string(r.logical_cpus) + " cores  ·  load " + printf_text("%.1f", r.load1), ui.theme.faint).clip()})
+                    text(std::to_string(r.logical_cpus) + " CPUs · load " + printf_text("%.1f", r.load1), ui.theme.faint).clip()})
                    .gap(ui.lh * 0.3f));
 }
 
@@ -132,6 +136,13 @@ Node memory_panel(Ui& ui, const Rates& r) {
     }
     chips.push_back(Chip{"", parts[part].color, ink_for(pal.cream)});
   }
+  if (linux_host) {
+    return panel(ui, "MEMORY  " + size_text(m.used, 1024) + " used",
+      col({chip_grid(std::move(chips), 20, ui.lh).grow(),
+           rich({{"■ used  ", pal.coral}, {"■ reclaim  ", pal.cream}, {"■ free", pal.grey}}).clip(),
+           text("Swap " + size_text(m.swap_used, 1024) + " of " + size_text(m.swap_total, 1024), t.faint).clip()})
+        .gap(ui.lh * 0.1f));
+  }
   if (ui.width < ui.ch * 105) {
     return panel(ui, "MEMORY  " + size_text(static_cast<double>(m.used), 1024) + " used",
       col({chip_grid(std::move(chips), 20, ui.lh).grow(),
@@ -153,7 +164,8 @@ Node network_panel(Ui& ui, const Rates& r) {
   std::vector<Node> lines;
   lines.push_back(rich({{"↓ " + size_text(r.rx) + "/s", pal.cyan}, {"   ↑ " + size_text(r.tx) + "/s", pal.coral}}).clip());
   lines.push_back(area_plot(r.rx_hist, pal.cyan, r.tx_hist, pal.coral).grow());
-  if (!r.network_enabled) lines.push_back(text("Process network disabled", t.faint).clip());
+  if (linux_host) lines.push_back(text(r.interfaces.empty() ? "No active traffic" : r.interfaces.front().name, t.faint).clip());
+  else if (!r.network_enabled) lines.push_back(text("Process network disabled", t.faint).clip());
   else if (!r.nettop) lines.push_back(text("Per-process network unavailable", t.faint).clip());
   else if (!r.interfaces.empty()) {
     const InterfaceRate& top = r.interfaces.front();
@@ -165,6 +177,12 @@ Node network_panel(Ui& ui, const Rates& r) {
 Node cycles_panel(Ui& ui, const Rates& r) {
   const Palette pal(ui.theme);
   const Theme& t = ui.theme;
+  if (linux_host) {
+    ChartOptions opt;
+    opt.color = pal.coral;
+    return panel(ui, "PAGING", col({text(count_text(r.pageins) + " page-ins/s", t.fg),
+      line_chart(ui, r.pagein_hist, opt).grow(), text(count_text(r.faults) + " faults/s", t.faint)}));
+  }
   std::vector<float> giga;
   giga.reserve(r.cycles_hist.size());
   for (float v : r.cycles_hist) giga.push_back(v / 1e9f);
@@ -184,7 +202,7 @@ Node band(Ui& ui, const Rates& r, DashState& st) {
     auto cpu = std::move(text("CPU " + percent_text(r.cpu), t.fg).clip().grow()).on_click([&st] { st.detail = Detail::Cpu; });
     auto mem = std::move(text("MEM " + size_text(static_cast<double>(r.memory.used), 1024), t.fg).clip().grow()).on_click([&st] { st.detail = Detail::Memory; });
     auto net = std::move(text("NET ↓ " + size_text(r.rx) + "/s  ↑ " + size_text(r.tx) + "/s", t.fg).clip().grow()).on_click([&st] { st.detail = Detail::Network; });
-    auto cyc = std::move(text("CYC " + count_text(r.cycles) + "/s", t.fg).clip().grow()).on_click([&st] { st.detail = Detail::Cycles; });
+    auto cyc = std::move(text(linux_host ? "INS " + count_text(r.pageins) + "/s" : "CYC " + count_text(r.cycles) + "/s", t.fg).clip().grow()).on_click([&st] { st.detail = Detail::Cycles; });
     return panel(ui, "OVERVIEW", col({row({std::move(cpu), std::move(mem)}).gap(ui.ch),
                                       row({std::move(net), std::move(cyc)}).gap(ui.ch)}).gap(ui.lh * 0.2f));
   }
@@ -216,10 +234,11 @@ Node processes_panel(Ui& ui, DashState& st, const std::vector<const ProcessRate*
   const Palette pal(ui.theme);
   const Theme t = ui.theme;
   const bool compact = ui.width < ui.ch * 105;
-  const std::vector<Column> all_columns = {{"PROCESS", 0, false}, {"PID", 6, true},    {"CPU %", 7, true},
+  const std::vector<Column> all_columns = {{"PROCESS", 0, false}, {"PID", 7, true},    {"CPU %", 7, true},
                                        {"CYCLES/S", 9, true}, {"IPC", 5, true},    {"MEMORY", 8, true},
                                        {"DISK R+W/S", 11, true}, {"NET/S", 22, true}};
-  const std::vector<int> mapping = compact ? std::vector<int>{0, 2, 5, 6} : std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7};
+  const std::vector<int> mapping = compact ? std::vector<int>{0, 2, 5, 6} :
+      linux_host ? std::vector<int>{0, 1, 2, 5, 6} : std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7};
   std::vector<Column> columns;
   for (int c : mapping) columns.push_back(all_columns[static_cast<size_t>(c)]);
   auto cell = [&rows, t, mapping, pal](size_t i, size_t column) -> Cell {
@@ -236,7 +255,7 @@ Node processes_panel(Ui& ui, DashState& st, const std::vector<const ProcessRate*
       case 3: return p.counters && p.cycles > 0 ? Cell(count_text(p.cycles), t.fg) : Cell(none, t.faint);
       case 4: return p.counters && p.cycles > 0 ? Cell(printf_text("%.2f", p.ipc), t.fg) : Cell(none, t.faint);
       case 5: return p.counters ? Cell(size_text(static_cast<double>(p.footprint), 1024), t.fg) : Cell(none, t.faint);
-      case 6: return p.counters ? Cell(size_text(p.disk_read + p.disk_write) + "/s", pal.cyan) : Cell(none, t.faint);
+      case 6: return p.has_disk ? Cell(size_text(p.disk_read + p.disk_write) + "/s", pal.cyan) : Cell(none, t.faint);
       case 7:
         if (!p.has_net || (p.net_in <= 0 && p.net_out <= 0)) return Cell(none, t.faint);
         return Cell("↓ " + size_text(p.net_in) + "  ↑ " + size_text(p.net_out), pal.cyan);
@@ -343,7 +362,7 @@ Node dashboard(Ui& ui, const Rates& r, DashState& st, bool paused) {
     }}));
   }
   body.push_back(processes_panel(ui, st, rows).grow(2));
-  if (ui.height >= ui.lh * 36) body.push_back(connections_panel(ui, r, st.connection).grow(1));
+  if (!linux_host && ui.height >= ui.lh * 36) body.push_back(connections_panel(ui, r, st.connection).grow(1));
   body.push_back(key_hints(ui, {{"1-4", "inspect"}, {"enter", "process"}, {"/", "filter"},
                                 {"e", "events"}, {"s", "sort"}, {"w", "wall"}, {"q", "quit"}}));
   return col(std::move(body)).gap(ui.lh * 0.4f).pad(ui.ch * 2, ui.lh * 0.5f);

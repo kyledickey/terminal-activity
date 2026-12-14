@@ -1,4 +1,4 @@
-// terminal-activity: watch this Mac's CPU cycles, memory, network and processes, in the terminal.
+// terminal-activity: watch this machine's CPU, memory, network and processes, in the terminal.
 #include <algorithm>
 #include <chrono>
 #include <cctype>
@@ -24,7 +24,7 @@ using namespace terminal_activity;
 namespace {
 
 const char* kHelp =
-    "terminal-activity: watch this Mac's CPU cycles, memory, network and processes.\n\n"
+    "terminal-activity: watch this machine's CPU, memory, network and processes.\n\n"
     "  terminal-activity                     the live view. It needs a terminal with the kitty graphics protocol,\n"
     "                             such as Rex, Ghostty, kitty or WezTerm\n"
     "  terminal-activity --dump              print one reading as text, then exit\n"
@@ -33,8 +33,12 @@ const char* kHelp =
     "  --at <seconds>             how far into the wall --shot draws, for --view wall (default 0)\n"
     "  --view <name>              dashboard or wall, for the live view and --shot (default dashboard)\n\n"
     "  --interval <seconds>       how often to sample, from 0.5 to 60 (default 1)\n"
+#ifdef __APPLE__
     "  --sort <name>              cpu, cycles, memory, disk or network (default cpu)\n"
     "  --no-network               don't read connections or per-process network (faster)\n"
+#else
+    "  --sort <name>              cpu, memory or disk (default cpu)\n"
+#endif
     "  -h, --help                 this\n\n"
     "In the live view: w switches between the dashboard and the wall, s changes the sort,\n"
     "1–4 inspect cards, Enter opens a process, / filters, e shows events,\n"
@@ -57,6 +61,7 @@ struct Options {
 bool parse_sort(const std::string& s, Sort& out) {
   for (int i = 0; i < static_cast<int>(Sort::Count); ++i) {
     const Sort candidate = static_cast<Sort>(i);
+    if (linux_host && (candidate == Sort::Cycles || candidate == Sort::Network)) continue;
     std::string name = sort_name(candidate);
     for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (s == name) {
@@ -99,7 +104,11 @@ int live(const Options& o) {
         if (ui.pressed('f')) wall_state.focus = (wall_state.focus + 1) % 4;
         if (ui.pressed('l')) wall_state.legend = !wall_state.legend;
       } else if (st.detail == Detail::None) {
-        if (ui.pressed('s')) st.sort = static_cast<Sort>((static_cast<int>(st.sort) + 1) % static_cast<int>(Sort::Count));
+        if (ui.pressed('s')) {
+          do {
+            st.sort = static_cast<Sort>((static_cast<int>(st.sort) + 1) % static_cast<int>(Sort::Count));
+          } while (linux_host && (st.sort == Sort::Cycles || st.sort == Sort::Network));
+        }
         if (ui.pressed('/')) { st.filtering = true; ui.focus("input:filter"); }
         if (ui.pressed('1')) st.detail = Detail::Cpu;
         if (ui.pressed('2')) st.detail = Detail::Memory;
@@ -145,19 +154,27 @@ int shot(const Options& o) {
 int dump(const Options& o) {
   Monitor monitor;
   const Rates r = measure(monitor, o);
-  const std::string machine = r.cpu_model.empty() ? "this Mac" : r.cpu_model;
-  std::printf("%s, %d cores, %s memory, up %s, load %s\n\n", machine.c_str(), r.logical_cpus,
+  const std::string machine = r.cpu_model.empty() ? "this machine" : r.cpu_model;
+  std::printf("%s, %d logical CPUs, %s memory, up %s, load %s\n\n", machine.c_str(), r.logical_cpus,
               size_text(static_cast<double>(r.memory.total), 1024).c_str(), uptime_text(r.uptime_s).c_str(),
               printf_text("%.2f", r.load1).c_str());
-  std::printf("CPU       %s over %zu cores\n", percent_text(r.cpu).c_str(), r.cores.size());
-  std::printf("Temp      CPU %s  ·  GPU %s\n", temperature_text(r.temperatures.cpu_c).c_str(),
+  std::printf("CPU       %s over %zu logical CPUs\n", percent_text(r.cpu).c_str(), r.cores.size());
+  if (r.temperatures.amd_c)
+    std::printf("Temp      CPU %s  ·  NVIDIA GPU %s  ·  AMD GPU %s\n", temperature_text(r.temperatures.cpu_c).c_str(),
+                temperature_text(r.temperatures.gpu_c).c_str(), temperature_text(r.temperatures.amd_c).c_str());
+  else std::printf("Temp      CPU %s  ·  GPU %s\n", temperature_text(r.temperatures.cpu_c).c_str(),
               temperature_text(r.temperatures.gpu_c).c_str());
   const Memory& m = r.memory;
+#ifdef __APPLE__
   std::printf("Memory    %s used of %s: app %s, wired %s, compressed %s, cached %s, free %s\n",
               size_text(static_cast<double>(m.used), 1024).c_str(), size_text(static_cast<double>(m.total), 1024).c_str(),
               size_text(static_cast<double>(m.app), 1024).c_str(), size_text(static_cast<double>(m.wired), 1024).c_str(),
               size_text(static_cast<double>(m.compressed), 1024).c_str(), size_text(static_cast<double>(m.cached), 1024).c_str(),
               size_text(static_cast<double>(m.free), 1024).c_str());
+#else
+  std::printf("Memory    %s used of %s, %s available, %s free\n", size_text(m.used, 1024).c_str(),
+              size_text(m.total, 1024).c_str(), size_text(m.total - m.used, 1024).c_str(), size_text(m.free, 1024).c_str());
+#endif
   std::printf("          swap %s  ·  page-ins %s/s  ·  faults %s/s\n",
               size_text(static_cast<double>(m.swap_used), 1024).c_str(), count_text(r.pageins).c_str(),
               count_text(r.faults).c_str());
@@ -165,15 +182,22 @@ int dump(const Options& o) {
   for (size_t i = 0; i < r.interfaces.size() && i < 3; ++i)
     std::printf("  %s ↓ %s/s ↑ %s/s", r.interfaces[i].name.c_str(), size_text(r.interfaces[i].in).c_str(),
                 size_text(r.interfaces[i].out).c_str());
-  std::printf("\nCycles    %s cycles/s  ·  IPC %s  ·  %s instructions/s\n", count_text(r.cycles).c_str(),
+  if (linux_host) std::printf("\nCycles    unavailable\n");
+  else std::printf("\nCycles    %s cycles/s  ·  IPC %s  ·  %s instructions/s\n", count_text(r.cycles).c_str(),
               printf_text("%.2f", r.ipc).c_str(), count_text(r.instructions).c_str());
   std::printf("Disk      read %s/s  ·  write %s/s\n\n", size_text(r.disk_read).c_str(), size_text(r.disk_write).c_str());
 
   const auto rows = ranked(r, o.sort);
   std::printf("Top processes by %s\n", sort_name(o.sort));
-  std::printf("  %7s %6s %9s %5s %9s %9s  %-18s %s\n", "PID", "CPU %", "CYCLES/S", "IPC", "MEMORY", "DISK R/S", "NET/S", "NAME");
+  if (linux_host) std::printf("  %7s %6s %9s %10s %10s  %s\n", "PID", "CPU %", "RSS", "DISK R/S", "DISK W/S", "NAME");
+  else std::printf("  %7s %6s %9s %5s %9s %9s  %-18s %s\n", "PID", "CPU %", "CYCLES/S", "IPC", "MEMORY", "DISK R/S", "NET/S", "NAME");
   for (size_t i = 0; i < rows.size() && i < 15; ++i) {
     const ProcessRate& p = *rows[i];
+    if (linux_host) {
+      std::printf("  %7d %6.1f %9s %10s %10s  %s\n", p.pid, p.cpu, size_text(p.resident, 1024).c_str(),
+                  p.has_disk ? size_text(p.disk_read).c_str() : "-", p.has_disk ? size_text(p.disk_write).c_str() : "-", p.name.c_str());
+      continue;
+    }
     const std::string net = p.has_net ? "↓ " + size_text(p.net_in) + " ↑ " + size_text(p.net_out) : "–";
     std::printf("  %7d %6s %9s %5s %9s %9s  %-18s %s\n", p.pid,
                 p.counters ? printf_text("%.1f", p.cpu).c_str() : "–",
@@ -183,6 +207,10 @@ int dump(const Options& o) {
                 p.disk_read > 0 ? size_text(p.disk_read).c_str() : "–", net.c_str(), p.name.c_str());
   }
 
+  if (linux_host) {
+    std::puts(o.network ? "\nConnections: unavailable" : "\nConnections: skipped with --no-network");
+    return 0;
+  }
   std::printf("\nConnections: %zu established, %zu listening", r.established, r.listening);
   if (!o.network) std::printf(" (skipped with --no-network)");
   std::printf("\n");
@@ -242,7 +270,8 @@ int main(int argc, char** argv) {
       o.interval = v;
     } else if (a == "--sort" && i + 1 < argc) {
       if (!parse_sort(argv[++i], o.sort)) {
-        std::fprintf(stderr, "terminal-activity: --sort takes cpu, cycles, memory, disk or network\n");
+        std::fputs(linux_host ? "terminal-activity: --sort takes cpu, memory or disk\n" :
+                   "terminal-activity: --sort takes cpu, cycles, memory, disk or network\n", stderr);
         return 2;
       }
     } else {

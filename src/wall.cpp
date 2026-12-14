@@ -213,8 +213,8 @@ std::vector<std::string> wall_labels(const Rates& r) {
   for (double c : r.cores) out.push_back(std::to_string(static_cast<int>(std::lround(c * 100))) + "%");
   out.push_back("↓" + size_text(r.rx));
   out.push_back("↑" + size_text(r.tx));
-  out.push_back(count_text(r.cycles) + " cyc");
-  out.push_back("IPC " + printf_text("%.2f", r.ipc));
+  if (!linux_host || r.cycles > 0) out.push_back(count_text(r.cycles) + " cyc");
+  if (!linux_host || r.cycles > 0) out.push_back("IPC " + printf_text("%.2f", r.ipc));
   for (const char* symbol : {"↓", "↑", "→", "•", "∞", "±", "≥", "×", "÷", "%"}) out.push_back(symbol);
   return out;
 }
@@ -242,7 +242,7 @@ Node wall(Ui& ui, const Rates& r, WallState& st, bool paused) {
   // Targets from this reading, eased towards so the wall never jumps.
   const double total = r.memory.total ? static_cast<double>(r.memory.total) : 1.0;
   const double net = std::clamp(std::log10(1.0 + r.rx + r.tx) / 7.0, 0.0, 1.0);
-  const double cycles = std::clamp(std::log10(1.0 + r.cycles) / 10.5, 0.0, 1.0);
+  const double cycles = linux_host ? r.cpu : std::clamp(std::log10(1.0 + r.cycles) / 10.5, 0.0, 1.0);
   const double ipc = std::clamp(r.ipc / 2.0, 0.0, 1.0);
   const double churn = std::clamp(r.pageins / 200.0 + r.faults / 40000.0 + (r.disk_read + r.disk_write) / 20e6, 0.0, 1.0);
   const double load = std::clamp(r.load1 / std::max(1, r.logical_cpus), 0.0, 1.5);
@@ -297,7 +297,8 @@ Node wall(Ui& ui, const Rates& r, WallState& st, bool paused) {
   f.label_cols = st.label_cols;
 
   const std::string summary = "CPU " + percent_text(r.cpu) + "   ↓ " + size_text(r.rx) + "/s  ↑ " + size_text(r.tx) +
-                              "/s   " + count_text(r.cycles) + " cycles/s   IPC " + printf_text("%.2f", r.ipc);
+                              "/s   " + (linux_host ? count_text(r.pageins) + " page-ins/s" :
+                              count_text(r.cycles) + " cycles/s   IPC " + printf_text("%.2f", r.ipc));
   const float ch = ui.ch, lh = ui.lh;
   Node canvas = custom(-1, -1, [f = std::move(f), ch, lh](Paint& p, Rect area) { draw_wall(p, area, f, ch, lh); }).grow();
   Node footer = row({text(summary, t.faint).clip().grow(),
@@ -305,7 +306,7 @@ Node wall(Ui& ui, const Rates& r, WallState& st, bool paused) {
                     .gap(ui.ch * 2)
                     .center();
   const char* focus[] = {"all", "CPU", "memory", "network"};
-  Node legend = text(std::string("focus: ") + focus[st.focus] + "  ·  CPU / network / cache / wired / compressed  ·  motion cycles / disk", t.faint).clip();
+  Node legend = text(std::string("focus: ") + focus[st.focus] + (linux_host ? "  ·  CPU / network / memory  ·  motion CPU / disk" : "  ·  CPU / network / cache / wired / compressed  ·  motion cycles / disk"), t.faint).clip();
   if (!st.legend) return col({std::move(canvas), std::move(footer)}).gap(ui.lh * 0.5f).pad(ui.ch * 2, ui.lh * 0.6f);
   return col({std::move(canvas), std::move(legend), text("f focus  ·  l legend", t.faint), std::move(footer)}).gap(ui.lh * 0.5f).pad(ui.ch * 2, ui.lh * 0.6f);
 }

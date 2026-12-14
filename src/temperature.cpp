@@ -1,6 +1,13 @@
 #include "temperature.hpp"
+#ifdef __APPLE__
 #include <IOKit/IOKitLib.h>
 #include <mach/mach.h>
+#else
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -13,6 +20,7 @@ constexpr uint32_t fourcc(char a, char b, char c, char d) {
   return (static_cast<uint32_t>(a) << 24) | (static_cast<uint32_t>(b) << 16) |
          (static_cast<uint32_t>(c) << 8) | static_cast<uint32_t>(d);
 }
+#ifdef __APPLE__
 struct Version { uint8_t major, minor, build, reserved; uint16_t release; };
 struct PowerLimit { uint16_t version, length; uint32_t cpu, gpu, memory; };
 struct KeyInfo { uint32_t size, type; uint8_t attributes; };
@@ -102,6 +110,7 @@ class SmcReader {
   bool initialized_ = false;
   std::vector<Sensor> sensors_;
 };
+#endif
 }
 
 std::optional<double> decode_temperature(uint32_t type, const uint8_t* bytes, uint32_t size) {
@@ -123,5 +132,43 @@ std::optional<double> mean_temperatures(const std::vector<double>& values, bool 
   }
   return count ? std::optional<double>(sum / count) : std::nullopt;
 }
+#ifdef __APPLE__
 Temperatures read_temperatures() { static SmcReader reader; return reader.read(); }
+#else
+Temperatures read_temperatures() {
+  namespace fs = std::filesystem;
+  std::vector<double> cpu, amd, nvidia;
+  std::error_code ec;
+  for (fs::directory_iterator it("/sys/class/hwmon", ec), end; !ec && it != end; it.increment(ec)) {
+    const auto& path = it->path();
+    std::string name;
+    std::ifstream(path / "name") >> name;
+    if (name != "coretemp" && name != "k10temp" && name != "zenpower" && name != "amdgpu") continue;
+    // Package/Tctl and GPU edge are normally temp1. Avoid averaging in GPU memory or hotspot.
+    std::error_code sensor_error;
+    std::vector<double> fallback;
+    double primary = 0;
+    for (fs::directory_iterator sensor(path, sensor_error); !sensor_error && sensor != end; sensor.increment(sensor_error)) {
+      const auto file = sensor->path().filename().string();
+      if (!file.starts_with("temp") || !file.ends_with("_input")) continue;
+      double milli;
+      if (!(std::ifstream(sensor->path()) >> milli) || milli < 15000 || milli > 120000) continue;
+      if (file == "temp1_input") primary = milli / 1000;
+      fallback.push_back(milli / 1000);
+    }
+    auto value = primary ? std::optional<double>(primary) : mean_temperatures(fallback, false);
+    if (value) (name == "amdgpu" ? amd : cpu).push_back(*value);
+  }
+  if (FILE* pipe = popen("timeout 1s nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader,nounits 2>/dev/null", "r")) {
+    char line[128];
+    double value;
+    while (std::fgets(line, sizeof line, pipe))
+      if (std::sscanf(line, "%lf", &value) == 1) nvidia.push_back(value);
+    pclose(pipe);
+  }
+  auto gpu = mean_temperatures(nvidia, false);
+  auto integrated = mean_temperatures(amd, false);
+  return {mean_temperatures(cpu, false), gpu ? gpu : integrated, gpu ? integrated : std::nullopt};
+}
+#endif
 }
